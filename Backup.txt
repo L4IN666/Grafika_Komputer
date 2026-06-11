@@ -1,0 +1,446 @@
+import tkinter as tk
+from tkinter import ttk, messagebox
+import numpy as np
+import matplotlib.pyplot as plt
+from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+
+# ─────────────────────────────────────────────
+#  THEME CONFIG
+# ─────────────────────────────────────────────
+BG_DARK    = "#0f0f1a"
+BG_PANEL   = "#1a1a2e"
+BG_CARD    = "#16213e"
+ACCENT     = "#7c5cbf"
+ACCENT_LT  = "#a07de0"
+TEXT_MAIN  = "#e8e0f0"
+TEXT_DIM   = "#8a80a0"
+BORDER     = "#2e2a45"
+SUCCESS    = "#4caf82"
+ERROR      = "#e06c75"
+
+FONT_TITLE  = ("Segoe UI", 15, "bold")
+FONT_LABEL  = ("Segoe UI", 10)
+FONT_SMALL  = ("Segoe UI", 9)
+FONT_MONO   = ("Consolas", 9)
+FONT_BUTTON = ("Segoe UI", 10, "bold")
+
+
+# ─────────────────────────────────────────────
+#  CURVE CONFIGS
+# ─────────────────────────────────────────────
+CURVE_FIELDS = {
+    "Circle": [
+        ("Center X",  "xc", "0"),
+        ("Center Y",  "yc", "0"),
+        ("Radius",    "r",  "5"),
+    ],
+    "Ellipse": [
+        ("Center X",  "xc", "0"),
+        ("Center Y",  "yc", "0"),
+        ("Semi-axis a", "a", "6"),
+        ("Semi-axis b", "b", "4"),
+    ],
+    "Parabola": [
+        ("Vertex X",  "xp", "0"),
+        ("Vertex Y",  "yp", "0"),
+        ("Parameter a", "a", "1"),
+    ],
+    "Hyperbola": [
+        ("Center X",  "xc", "0"),
+        ("Center Y",  "yc", "0"),
+        ("Semi-axis a", "a", "4"),
+        ("Semi-axis b", "b", "3"),
+    ],
+}
+
+CURVE_COLORS = {
+    "Circle":    "#7c5cbf",
+    "Ellipse":   "#4caf82",
+    "Parabola":  "#e0a060",
+    "Hyperbola": "#e06c75",
+}
+
+CURVE_ICONS = {
+    "Circle":    "○",
+    "Ellipse":   "⬭",
+    "Parabola":  "⌒",
+    "Hyperbola": "⌇",
+}
+
+
+# ─────────────────────────────────────────────
+#  MATH — compute parametric points
+# ─────────────────────────────────────────────
+def compute_curve(curve: str, params: dict) -> tuple[np.ndarray, np.ndarray, np.ndarray | None, np.ndarray | None]:
+    """Return (x, y, x2, y2). x2/y2 are for second branch (Hyperbola only)."""
+    x2 = y2 = None
+    theta = np.linspace(0, 2 * np.pi, 360)
+
+    if curve == "Circle":
+        xc, yc, r = params["xc"], params["yc"], params["r"]
+        x = xc + r * np.cos(theta)
+        y = yc + r * np.sin(theta)
+
+    elif curve == "Ellipse":
+        xc, yc, a, b = params["xc"], params["yc"], params["a"], params["b"]
+        x = xc + a * np.cos(theta)
+        y = yc + b * np.sin(theta)
+
+    elif curve == "Parabola":
+        xp, yp, a = params["xp"], params["yp"], params["a"]
+        t = np.linspace(-10, 10, 400)
+        x = xp + a * (t ** 2)
+        y = yp + 2 * a * t
+
+    elif curve == "Hyperbola":
+        xc, yc, a, b = params["xc"], params["yc"], params["a"], params["b"]
+        t = np.linspace(-1.3, 1.3, 300)
+        sec_t = 1 / np.cos(t)
+        x  =  xc + a * sec_t
+        y  =  yc + b * np.tan(t)
+        x2 = xc - a * sec_t
+        y2 = yc + b * np.tan(t)
+
+    return x, y, x2, y2
+
+
+# ─────────────────────────────────────────────
+#  APP
+# ─────────────────────────────────────────────
+class ConicApp(tk.Tk):
+    def __init__(self):
+        super().__init__()
+        self.title("Parametric Conic Curve Generator")
+        self.geometry("1040x680")
+        self.minsize(860, 580)
+        self.configure(bg=BG_DARK)
+        self.resizable(True, True)
+
+        self._style_ttk()
+        self._build_ui()
+        self._on_curve_change()
+
+    # ── TTK styling ──────────────────────────
+    def _style_ttk(self):
+        style = ttk.Style(self)
+        style.theme_use("clam")
+
+        style.configure("TCombobox",
+            fieldbackground=BG_CARD,
+            background=BG_CARD,
+            foreground=TEXT_MAIN,
+            selectbackground=ACCENT,
+            selectforeground=TEXT_MAIN,
+            bordercolor=BORDER,
+            arrowcolor=ACCENT_LT,
+            relief="flat",
+            padding=(8, 6),
+            font=FONT_LABEL,
+        )
+        style.map("TCombobox",
+            fieldbackground=[("readonly", BG_CARD)],
+            background=[("readonly", BG_CARD)],
+        )
+
+        style.configure("Treeview",
+            background=BG_CARD,
+            foreground=TEXT_MAIN,
+            fieldbackground=BG_CARD,
+            bordercolor=BORDER,
+            rowheight=24,
+            font=FONT_MONO,
+        )
+        style.configure("Treeview.Heading",
+            background=BG_PANEL,
+            foreground=ACCENT_LT,
+            relief="flat",
+            font=("Segoe UI", 9, "bold"),
+        )
+        style.map("Treeview",
+            background=[("selected", ACCENT)],
+            foreground=[("selected", TEXT_MAIN)],
+        )
+
+        style.configure("Vertical.TScrollbar",
+            background=BG_PANEL,
+            troughcolor=BG_DARK,
+            arrowcolor=ACCENT_LT,
+            bordercolor=BORDER,
+            relief="flat",
+        )
+
+    # ── UI Construction ──────────────────────
+    def _build_ui(self):
+        # ── Header
+        header = tk.Frame(self, bg=BG_PANEL, height=56)
+        header.pack(fill="x")
+        header.pack_propagate(False)
+
+        tk.Label(
+            header, text="◈  CONIC CURVE GENERATOR",
+            font=FONT_TITLE, bg=BG_PANEL, fg=TEXT_MAIN
+        ).pack(side="left", padx=20, pady=14)
+
+        tk.Label(
+            header, text="Parametric — Circle · Ellipse · Parabola · Hyperbola",
+            font=FONT_SMALL, bg=BG_PANEL, fg=TEXT_DIM
+        ).pack(side="right", padx=20, pady=18)
+
+        # ── Divider
+        tk.Frame(self, bg=ACCENT, height=2).pack(fill="x")
+
+        # ── Main body
+        body = tk.Frame(self, bg=BG_DARK)
+        body.pack(fill="both", expand=True, padx=18, pady=14)
+
+        # Left panel (controls)
+        self.left = tk.Frame(body, bg=BG_PANEL, width=260)
+        self.left.pack(side="left", fill="y", padx=(0, 12))
+        self.left.pack_propagate(False)
+        self._build_controls(self.left)
+
+        # Right panel (graph + table)
+        right = tk.Frame(body, bg=BG_DARK)
+        right.pack(side="left", fill="both", expand=True)
+        self._build_right(right)
+
+    def _build_controls(self, parent):
+        pad = {"padx": 16, "pady": 6}
+
+        tk.Label(parent, text="CURVE TYPE", font=("Segoe UI", 8, "bold"),
+                 bg=BG_PANEL, fg=TEXT_DIM).pack(anchor="w", padx=16, pady=(16, 2))
+
+        self.curve_var = tk.StringVar(value="Circle")
+        combo = ttk.Combobox(
+            parent, textvariable=self.curve_var,
+            values=list(CURVE_FIELDS.keys()),
+            state="readonly", width=22
+        )
+        combo.pack(fill="x", **pad)
+        combo.bind("<<ComboboxSelected>>", lambda _: self._on_curve_change())
+
+        # Preview badge
+        self.badge_lbl = tk.Label(
+            parent, text="○  Circle", font=("Segoe UI", 11, "bold"),
+            bg=BG_CARD, fg=ACCENT_LT, pady=8, relief="flat"
+        )
+        self.badge_lbl.pack(fill="x", padx=16, pady=(0, 10))
+
+        # ── Separator
+        tk.Frame(parent, bg=BORDER, height=1).pack(fill="x", padx=16, pady=4)
+
+        tk.Label(parent, text="PARAMETERS", font=("Segoe UI", 8, "bold"),
+                 bg=BG_PANEL, fg=TEXT_DIM).pack(anchor="w", padx=16, pady=(6, 2))
+
+        # Dynamic input area
+        self.input_frame = tk.Frame(parent, bg=BG_PANEL)
+        self.input_frame.pack(fill="x", padx=16, pady=4)
+        self.entries: dict[str, tk.Entry] = {}
+
+        # ── Separator
+        tk.Frame(parent, bg=BORDER, height=1).pack(fill="x", padx=16, pady=8)
+
+        # Generate button
+        self.gen_btn = tk.Button(
+            parent, text="▶  Generate Curve",
+            font=FONT_BUTTON, bg=ACCENT, fg="white",
+            activebackground=ACCENT_LT, activeforeground="white",
+            relief="flat", bd=0, cursor="hand2",
+            command=self.generate,
+            pady=10,
+        )
+        self.gen_btn.pack(fill="x", padx=16, pady=4)
+
+        # Clear button
+        tk.Button(
+            parent, text="✕  Clear Table",
+            font=FONT_SMALL, bg=BG_CARD, fg=TEXT_DIM,
+            activebackground=BG_CARD, activeforeground=TEXT_MAIN,
+            relief="flat", bd=0, cursor="hand2",
+            command=self._clear_table,
+            pady=6,
+        ).pack(fill="x", padx=16, pady=(0, 4))
+
+        # ── Status bar
+        self.status_var = tk.StringVar(value="Ready")
+        self.status_lbl = tk.Label(
+            parent, textvariable=self.status_var,
+            font=FONT_SMALL, bg=BG_PANEL, fg=SUCCESS,
+            wraplength=220, justify="left"
+        )
+        self.status_lbl.pack(anchor="w", padx=16, pady=(8, 0))
+
+    def _build_right(self, parent):
+        # ── Graph area
+        graph_card = tk.Frame(parent, bg=BG_CARD, bd=0)
+        graph_card.pack(fill="both", expand=True, pady=(0, 10))
+
+        header_row = tk.Frame(graph_card, bg=BG_CARD)
+        header_row.pack(fill="x", padx=12, pady=(8, 0))
+
+        self.graph_title = tk.Label(
+            header_row, text="Graph Preview",
+            font=("Segoe UI", 10, "bold"), bg=BG_CARD, fg=ACCENT_LT
+        )
+        self.graph_title.pack(side="left")
+
+        tk.Label(
+            header_row, text="matplotlib canvas",
+            font=FONT_SMALL, bg=BG_CARD, fg=TEXT_DIM
+        ).pack(side="right")
+
+        # Matplotlib figure embedded
+        self.fig, self.ax = plt.subplots(figsize=(5, 3.5))
+        self.fig.patch.set_facecolor(BG_CARD)
+        self._style_axes()
+
+        self.canvas = FigureCanvasTkAgg(self.fig, master=graph_card)
+        self.canvas.get_tk_widget().configure(bg=BG_CARD, highlightthickness=0)
+        self.canvas.get_tk_widget().pack(fill="both", expand=True, padx=6, pady=6)
+
+        # ── Table area
+        table_card = tk.Frame(parent, bg=BG_CARD)
+        table_card.pack(fill="x")
+
+        tk.Label(
+            table_card, text="Coordinate Table  (max 100 points shown)",
+            font=("Segoe UI", 9, "bold"), bg=BG_CARD, fg=ACCENT_LT
+        ).pack(anchor="w", padx=12, pady=(8, 4))
+
+        tree_frame = tk.Frame(table_card, bg=BG_CARD)
+        tree_frame.pack(fill="x", padx=8, pady=(0, 8))
+
+        self.table = ttk.Treeview(
+            tree_frame,
+            columns=("No", "X", "Y"),
+            show="headings",
+            height=6,
+        )
+        for col, w in [("No", 48), ("X", 160), ("Y", 160)]:
+            self.table.heading(col, text=col)
+            self.table.column(col, width=w, anchor="center")
+
+        vsb = ttk.Scrollbar(tree_frame, orient="vertical", command=self.table.yview)
+        self.table.configure(yscrollcommand=vsb.set)
+
+        self.table.pack(side="left", fill="x", expand=True)
+        vsb.pack(side="right", fill="y")
+
+    # ── Axes styling ────────────────────────
+    def _style_axes(self):
+        ax = self.ax
+        ax.set_facecolor(BG_DARK)
+        ax.tick_params(colors=TEXT_DIM, labelsize=8)
+        ax.xaxis.label.set_color(TEXT_DIM)
+        ax.yaxis.label.set_color(TEXT_DIM)
+        for spine in ax.spines.values():
+            spine.set_edgecolor(BORDER)
+        ax.grid(True, color=BORDER, linewidth=0.6, linestyle="--", alpha=0.7)
+        self.fig.tight_layout(pad=1.2)
+
+    # ── Dynamic field builder ────────────────
+    def _on_curve_change(self):
+        curve = self.curve_var.get()
+
+        # Update badge
+        icon  = CURVE_ICONS.get(curve, "")
+        color = CURVE_COLORS.get(curve, ACCENT_LT)
+        self.badge_lbl.config(text=f"{icon}  {curve}", fg=color)
+
+        # Rebuild input fields
+        for w in self.input_frame.winfo_children():
+            w.destroy()
+        self.entries.clear()
+
+        fields = CURVE_FIELDS[curve]
+        for i, (label, key, default) in enumerate(fields):
+            tk.Label(
+                self.input_frame, text=label,
+                font=FONT_SMALL, bg=BG_PANEL, fg=TEXT_DIM, anchor="w"
+            ).grid(row=i, column=0, sticky="w", pady=3)
+
+            ent = tk.Entry(
+                self.input_frame,
+                font=FONT_MONO, bg=BG_CARD, fg=TEXT_MAIN,
+                insertbackground=ACCENT_LT,
+                relief="flat", bd=0,
+                highlightthickness=1,
+                highlightbackground=BORDER,
+                highlightcolor=ACCENT,
+                width=12,
+            )
+            ent.insert(0, default)
+            ent.grid(row=i, column=1, sticky="ew", padx=(8, 0), pady=3)
+            self.entries[key] = ent
+
+        self.input_frame.columnconfigure(1, weight=1)
+
+        # Reset status
+        self.status_var.set("Ready")
+        self.status_lbl.config(fg=SUCCESS)
+
+    # ── Generate ────────────────────────────
+    def generate(self):
+        curve  = self.curve_var.get()
+        fields = CURVE_FIELDS[curve]
+
+        # Parse inputs
+        params = {}
+        try:
+            for _, key, _ in fields:
+                val = self.entries[key].get().strip()
+                if val == "":
+                    raise ValueError(f"'{key}' tidak boleh kosong.")
+                params[key] = float(val)
+        except ValueError as exc:
+            self._set_status(f"⚠  {exc}", error=True)
+            return
+
+        # Compute
+        try:
+            x, y, x2, y2 = compute_curve(curve, params)
+        except Exception as exc:
+            self._set_status(f"⚠  Gagal menghitung: {exc}", error=True)
+            return
+
+        # ── Update graph
+        color = CURVE_COLORS.get(curve, ACCENT_LT)
+        self.ax.clear()
+        self._style_axes()
+        self.ax.plot(x, y, color=color, linewidth=2, label=curve)
+        if x2 is not None:
+            self.ax.plot(x2, y2, color=color, linewidth=2)
+        self.ax.set_title(curve, color=TEXT_MAIN, fontsize=11, pad=8)
+        self.ax.set_aspect("equal", adjustable="datalim")
+        self.ax.legend(fontsize=8, labelcolor=TEXT_DIM,
+                       facecolor=BG_PANEL, edgecolor=BORDER)
+        self.fig.tight_layout(pad=1.2)
+        self.canvas.draw()
+
+        # ── Update table
+        self._clear_table()
+        limit = min(len(x), 100)
+        for i in range(limit):
+            tag = "odd" if i % 2 else "even"
+            self.table.insert("", "end",
+                values=(i + 1, f"{x[i]:.4f}", f"{y[i]:.4f}"),
+                tags=(tag,)
+            )
+        self.table.tag_configure("odd",  background=BG_DARK)
+        self.table.tag_configure("even", background=BG_CARD)
+
+        self._set_status(f"✓  {curve} — {limit} titik dihasilkan.")
+
+    # ── Helpers ─────────────────────────────
+    def _clear_table(self):
+        self.table.delete(*self.table.get_children())
+
+    def _set_status(self, msg: str, error: bool = False):
+        self.status_var.set(msg)
+        self.status_lbl.config(fg=ERROR if error else SUCCESS)
+
+
+# ─────────────────────────────────────────────
+if __name__ == "__main__":
+    app = ConicApp()
+    app.mainloop()
